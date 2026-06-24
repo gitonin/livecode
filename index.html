@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VibeCoder — Live Code Music</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="code-rain"></div>
+
+  <div id="app">
+    <header>
+      <div id="title-block">
+        <span class="title-main">VIBE<span class="accent">CODER</span></span>
+        <span class="title-sub">live code music engine</span>
+      </div>
+      <div id="transport">
+        <button id="btn-play" class="transport-btn">▶ PLAY</button>
+        <div id="bpm-block">
+          <label>BPM</label>
+          <input type="range" id="bpm-slider" min="80" max="180" value="128" />
+          <span id="bpm-value">128</span>
+        </div>
+        <div id="beat-indicator">
+          <div class="beat-dot" id="bd0"></div>
+          <div class="beat-dot" id="bd1"></div>
+          <div class="beat-dot" id="bd2"></div>
+          <div class="beat-dot" id="bd3"></div>
+        </div>
+      </div>
+    </header>
+
+    <div id="main-layout">
+      <div id="code-panel">
+        <div id="code-header">
+          <span class="code-label">// live pattern</span>
+          <span id="code-clock">00:00:00</span>
+        </div>
+        <pre id="code-display"></pre>
+      </div>
+
+      <div id="pads-panel">
+        <div id="category-tabs">
+          <button class="cat-tab active" data-cat="drums">DRUMS</button>
+          <button class="cat-tab" data-cat="bass">BASS</button>
+          <button class="cat-tab" data-cat="synth">SYNTH</button>
+          <button class="cat-tab" data-cat="fx">FX</button>
+        </div>
+
+        <div id="pads-grid">
+          <!-- Drums -->
+          <div class="pad-group active-group" data-cat="drums">
+            <div class="pad" data-sound="kick" data-color="red">
+              <span class="pad-name">KICK</span>
+              <span class="pad-key">Q</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="clap" data-color="orange">
+              <span class="pad-name">CLAP</span>
+              <span class="pad-key">W</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="hihat_c" data-color="yellow">
+              <span class="pad-name">HH CLO</span>
+              <span class="pad-key">E</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="hihat_o" data-color="yellow">
+              <span class="pad-name">HH OPN</span>
+              <span class="pad-key">R</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="snare" data-color="orange">
+              <span class="pad-name">SNARE</span>
+              <span class="pad-key">A</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="perc" data-color="cyan">
+              <span class="pad-name">PERC</span>
+              <span class="pad-key">S</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="ride" data-color="cyan">
+              <span class="pad-name">RIDE</span>
+              <span class="pad-key">D</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="tom" data-color="magenta">
+              <span class="pad-name">TOM</span>
+              <span class="pad-key">F</span>
+              <div class="pad-led"></div>
+            </div>
+          </div>
+
+          <!-- Bass -->
+          <div class="pad-group" data-cat="bass">
+            <div class="pad" data-sound="bass_root" data-color="red">
+              <span class="pad-name">ROOT</span>
+              <span class="pad-key">Q</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="bass_5th" data-color="orange">
+              <span class="pad-name">5TH</span>
+              <span class="pad-key">W</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="bass_oct" data-color="yellow">
+              <span class="pad-name">OCT UP</span>
+              <span class="pad-key">E</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="bass_acid" data-color="green">
+              <span class="pad-name">ACID</span>
+              <span class="pad-key">R</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="sub" data-color="magenta">
+              <span class="pad-name">SUB</span>
+              <span class="pad-key">A</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="bass_walk" data-color="cyan">
+              <span class="pad-name">WALK</span>
+              <span class="pad-key">S</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="bass_pluck" data-color="orange">
+              <span class="pad-name">PLUCK</span>
+              <span class="pad-key">D</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="bass_drone" data-color="red">
+              <span class="pad-name">DRONE</span>
+              <span class="pad-key">F</span>
+              <div class="pad-led"></div>
+            </div>
+          </div>
+
+          <!-- Synth -->
+          <div class="pad-group" data-cat="synth">
+            <div class="pad" data-sound="lead" data-color="cyan">
+              <span class="pad-name">LEAD</span>
+              <span class="pad-key">Q</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="supersaw" data-color="magenta">
+              <span class="pad-name">SUPERSAW</span>
+              <span class="pad-key">W</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="pad_atmo" data-color="blue">
+              <span class="pad-name">PAD</span>
+              <span class="pad-key">E</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="arp" data-color="green">
+              <span class="pad-name">ARP</span>
+              <span class="pad-key">R</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="stab" data-color="yellow">
+              <span class="pad-name">STAB</span>
+              <span class="pad-key">A</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="fm_bell" data-color="cyan">
+              <span class="pad-name">FM BELL</span>
+              <span class="pad-key">S</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="noise_sweep" data-color="orange">
+              <span class="pad-name">SWEEP</span>
+              <span class="pad-key">D</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="chord" data-color="magenta">
+              <span class="pad-name">CHORD</span>
+              <span class="pad-key">F</span>
+              <div class="pad-led"></div>
+            </div>
+          </div>
+
+          <!-- FX -->
+          <div class="pad-group" data-cat="fx">
+            <div class="pad" data-sound="riser" data-color="cyan">
+              <span class="pad-name">RISER</span>
+              <span class="pad-key">Q</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="drop" data-color="red">
+              <span class="pad-name">DROP</span>
+              <span class="pad-key">W</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="crash" data-color="yellow">
+              <span class="pad-name">CRASH</span>
+              <span class="pad-key">E</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="fx_glitch" data-color="green">
+              <span class="pad-name">GLITCH</span>
+              <span class="pad-key">R</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="fx_reverse" data-color="magenta">
+              <span class="pad-name">REVRSE</span>
+              <span class="pad-key">A</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="fx_stutter" data-color="orange">
+              <span class="pad-name">STUTTER</span>
+              <span class="pad-key">S</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="silence" data-color="gray">
+              <span class="pad-name">MUTE ALL</span>
+              <span class="pad-key">D</span>
+              <div class="pad-led"></div>
+            </div>
+            <div class="pad" data-sound="fx_vinyl" data-color="cyan">
+              <span class="pad-name">VINYL</span>
+              <span class="pad-key">F</span>
+              <div class="pad-led"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="sequencer-section">
+          <div id="seq-header">
+            <span class="seq-label">// 16-step sequencer</span>
+            <div id="active-tracks"></div>
+          </div>
+          <div id="sequencer"></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="footer-bar">
+      <span id="status-text">// ready — press PLAY or tap a pad</span>
+      <div id="vu-meter">
+        <div class="vu-bar" id="vu0"></div>
+        <div class="vu-bar" id="vu1"></div>
+        <div class="vu-bar" id="vu2"></div>
+        <div class="vu-bar" id="vu3"></div>
+        <div class="vu-bar" id="vu4"></div>
+        <div class="vu-bar" id="vu5"></div>
+        <div class="vu-bar" id="vu6"></div>
+        <div class="vu-bar" id="vu7"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <script src="engine.js"></script>
+  <script src="ui.js"></script>
+</body>
+</html>
