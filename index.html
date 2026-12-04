@@ -1,81 +1,41 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
   <meta charset="UTF-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover"/>
-  <title>SHADOWHAND</title>
+  <title>Fleuriste</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link href="https://fonts.googleapis.com/css2?family=Josefin+Sans:ital,wght@0,200;0,300;0,400;1,200&display=swap" rel="stylesheet"/>
   <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
 
-  <!-- ── Loading screen ── -->
+  <!-- ── Écran de démarrage ── -->
   <div id="loading">
-    <div class="load-box">
-      <div class="load-title">∴ SHADOWHAND ∴</div>
-      <div class="load-sub">DARK WAVE HAND SYNTHESIZER</div>
-      <div class="load-instructions">
-        <div class="inst-row"><span class="inst-icon">↕</span> hauteur de la main → note (grave→aigu)</div>
-        <div class="inst-row"><span class="inst-icon">↔</span> position gauche/droite → effet</div>
-        <div class="inst-row"><span class="inst-icon">✋</span> main ouverte → <span class="c-red">BASS</span></div>
-        <div class="inst-row"><span class="inst-icon">☝</span> index replié → <span class="c-magenta">LEAD</span></div>
-        <div class="inst-row"><span class="inst-icon">✌</span> majeur replié → <span class="c-cyan">PAD</span></div>
-        <div class="inst-row"><span class="inst-icon">🤟</span> annulaire replié → <span class="c-yellow">STAB</span></div>
-        <div class="inst-row"><span class="inst-icon">🤙</span> auriculaire replié → <span class="c-green">NOISE</span></div>
-      </div>
-      <div class="load-status" id="load-status">APPUYER POUR ACTIVER</div>
-      <button id="start-btn">▶ ACTIVER</button>
+    <div class="load-inner">
+      <div class="flower-spin">✿</div>
+      <h1>Fleuriste</h1>
+      <p class="tagline">dessinez des fleurs avec vos mains</p>
+
+      <ul class="instructions">
+        <li><span class="icon">🤌</span> Pincez pouce + index pour faire pousser une fleur</li>
+        <li><span class="icon">🌸</span> Relâchez pour la faire éclore et la libérer</li>
+        <li><span class="icon">👋</span> Sortez la main du cadre pour tout arrêter</li>
+        <li><span class="icon">🙌</span> Deux mains → deux fleurs simultanées</li>
+      </ul>
+
+      <button id="start-btn">Ouvrir la caméra</button>
     </div>
   </div>
 
   <!-- ── App ── -->
   <div id="app" class="hidden">
     <video id="video" playsinline autoplay muted></video>
+    <div id="vignette"></div>
     <canvas id="canvas"></canvas>
-
-    <!-- Top HUD -->
-    <div id="hud-top">
-      <span class="hud-brand">∴ SHADOWHAND</span>
-      <span class="hud-note" id="hud-note">—</span>
-      <span class="hud-fx" id="hud-fx">—</span>
-    </div>
-
-    <!-- Voice indicators (bottom) -->
-    <div id="hud-bottom">
-      <div class="voice" id="v-bass" data-label="BASS" data-key="✋">
-        <div class="v-dot"></div>
-        <div class="v-name">BASS</div>
-      </div>
-      <div class="voice" id="v-lead" data-label="LEAD" data-key="☝">
-        <div class="v-dot"></div>
-        <div class="v-name">LEAD</div>
-      </div>
-      <div class="voice" id="v-pad" data-label="PAD" data-key="✌">
-        <div class="v-dot"></div>
-        <div class="v-name">PAD</div>
-      </div>
-      <div class="voice" id="v-stab" data-label="STAB" data-key="🤟">
-        <div class="v-dot"></div>
-        <div class="v-name">STAB</div>
-      </div>
-      <div class="voice" id="v-noise" data-label="NOISE" data-key="🤙">
-        <div class="v-dot"></div>
-        <div class="v-name">NOISE</div>
-      </div>
-    </div>
-
-    <!-- FX label bar (right side) -->
-    <div id="fx-bar">
-      <div class="fx-zone" style="top:0%">◈ DIST</div>
-      <div class="fx-zone" style="top:25%">◦ DRY</div>
-      <div class="fx-zone" style="top:50%">∿ VERB</div>
-      <div class="fx-zone" style="top:75%">⟳ ECHO</div>
-    </div>
-
-    <!-- Scanlines -->
-    <div id="scanlines"></div>
+    <div id="hint">pincez pouce + index</div>
   </div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <script src="app.js"></script>

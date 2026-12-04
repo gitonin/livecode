@@ -1,459 +1,426 @@
 'use strict';
-// ═══════════════════════════════════════════════
-//  SHADOWHAND — dark wave hand synthesizer
-// ═══════════════════════════════════════════════
+// FLEURISTE — dessinez des fleurs avec vos mains
 
-// ── A minor pentatonic + passing tones, 2 octaves
-// Index 0 = top of screen (highest), last = bottom (lowest)
-const SCALE = ['C4','A3','G3','E3','D3','C3','B2','A2','G2','E2','D2','C2','A1'];
+// ── Config ──────────────────────────────────────────────────────────
+const PINCH_START     = 0.045;  // normalized dist: begin pinch
+const PINCH_RELEASE   = 0.072;  // normalized dist: end pinch (hysteresis)
+const GROW_RATE       = 28;     // px per second
+const MIN_SIZE        = 15;
+const MAX_SIZE        = 90;
+const BLOOM_DURATION  = 0.85;   // seconds
+const BLOOM_SCALE     = 1.6;    // multiplier applied on release
+const DRIFT_DURATION  = 16;     // seconds to fully fade out
+const HUE_STEP        = 137.5;  // golden angle, ensures varied colors
 
-// ── State ──
-let handVisible = false;
-let handX = 0.5, handY = 0.5;
-let prevFolded = { index: false, middle: false, ring: false, pinky: false };
-let curFolded  = { index: false, middle: false, ring: false, pinky: false };
-let bassOn = false, leadOn = false, padOn = false, noiseOn = false;
-let lastPadNote = null;
-let currentNote = '—';
-let currentFX   = '—';
-let audioReady  = false;
-let canvas, ctx;
+// ── Globals ──────────────────────────────────────────────────────────
+let canvas, ctx, video;
+let W = 0, H = 0;
+let lastTime = 0;
+let hue = 40;
 
-// Synth refs
-let _bass, _lead, _pad, _stab, _noise, _noiseFilter;
-let _reverb, _delay, _dist;
+const handState = [0, 1].map(() => ({
+  present:  false,
+  pinching: false,
+  flower:   null,
+}));
 
-// ════════════════════════════════
-//  AUDIO ENGINE (Tone.js)
-// ════════════════════════════════
-async function initAudio() {
-  await Tone.start();
-  Tone.Destination.volume.value = 0;
+const releasedFlowers = [];
+const particles       = [];
+let   landmarks       = [];  // latest from MediaPipe, used by render loop
 
-  // Chain: synths → masterGain → dist → reverb → delay → out
-  _delay = new Tone.FeedbackDelay({ delayTime: '8n', feedback: 0.35 });
-  _delay.wet.value = 0.1;
-  _delay.connect(Tone.Destination);
-
-  _reverb = new Tone.Reverb({ decay: 3.5 });
-  _reverb.connect(_delay);
-  await _reverb.generate();
-  _reverb.wet.value = 0.2;
-
-  _dist = new Tone.Distortion(0.5);
-  _dist.wet.value = 0;
-  _dist.connect(_reverb);
-
-  const masterGain = new Tone.Gain(0.8).connect(_dist);
-
-  // ── BASS — Moog sawtooth ──
-  _bass = new Tone.MonoSynth({
-    oscillator: { type: 'sawtooth' },
-    filter: { Q: 10, type: 'lowpass', rolloff: -24 },
-    filterEnvelope: { attack: 0.02, decay: 0.2, sustain: 0.5, release: 0.5, baseFrequency: 80, octaves: 2.5 },
-    envelope: { attack: 0.02, decay: 0.1, sustain: 0.9, release: 0.6 }
-  }).connect(masterGain);
-  _bass.portamento = 0.07;
-  _bass.volume.value = -3;
-
-  // ── LEAD — Juno square, octave up ──
-  _lead = new Tone.MonoSynth({
-    oscillator: { type: 'square' },
-    filter: { Q: 6, type: 'lowpass', rolloff: -24 },
-    filterEnvelope: { attack: 0.02, decay: 0.4, sustain: 0.65, release: 0.5, baseFrequency: 600, octaves: 3 },
-    envelope: { attack: 0.03, decay: 0.1, sustain: 0.85, release: 0.5 }
-  }).connect(masterGain);
-  _lead.portamento = 0.04;
-  _lead.volume.value = -10;
-
-  // ── PAD — slow triangle chord ──
-  const padVerb = new Tone.Reverb({ decay: 6 });
-  padVerb.connect(masterGain);
-  await padVerb.generate();
-  padVerb.wet.value = 0.75;
-
-  _pad = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: 'triangle' },
-    envelope: { attack: 0.8, decay: 0.3, sustain: 0.95, release: 2.5 }
-  }).connect(padVerb);
-  _pad.volume.value = -13;
-
-  // ── STAB — sharp sawtooth stab ──
-  _stab = new Tone.PolySynth(Tone.Synth, {
-    oscillator: { type: 'sawtooth' },
-    envelope: { attack: 0.001, decay: 0.22, sustain: 0.05, release: 0.15 }
-  }).connect(masterGain);
-  _stab.volume.value = -6;
-
-  // ── NOISE — industrial bandpass ──
-  _noiseFilter = new Tone.Filter({ type: 'bandpass', Q: 4, frequency: 400 });
-  _noiseFilter.connect(masterGain);
-
-  _noise = new Tone.NoiseSynth({
-    noise: { type: 'white' },
-    envelope: { attack: 0.02, decay: 0.1, sustain: 1.0, release: 0.5 }
-  }).connect(_noiseFilter);
-  _noise.volume.value = -18;
-
-  audioReady = true;
+// ════════════════════════════════════════════════════════════════════
+//  Coordinate conversion  (normalized → canvas, with object-fit cover)
+// ════════════════════════════════════════════════════════════════════
+function toCanvas(nx, ny) {
+  const vW = video.videoWidth  || 640;
+  const vH = video.videoHeight || 480;
+  const vAR = vW / vH;
+  const cAR = W  / H;
+  let sx, sy, ox = 0, oy = 0;
+  if (cAR > vAR) { sx = W;  sy = W / vAR; oy = (H - sy) / 2; }
+  else            { sy = H;  sx = H * vAR; ox = (W - sx) / 2; }
+  return { x: nx * sx + ox, y: ny * sy + oy };
 }
 
-function yToNote(y) {
-  const idx = Math.round(y * (SCALE.length - 1));
-  return SCALE[Math.max(0, Math.min(SCALE.length - 1, idx))];
-}
-
-function noteUp(note, semitones) {
-  return Tone.Frequency(note).transpose(semitones).toNote();
-}
-
-function updateAudio() {
-  if (!audioReady || !handVisible) return;
-
-  const note = yToNote(handY);
-  currentNote = note;
-  const freq  = Tone.Frequency(note).toFrequency();
-
-  // ── X → effects ──
-  const x = handX; // 0=left,1=right (after mirror)
-  const distAmt = x < 0.22 ? (1 - x / 0.22) * 0.85 : 0;
-  const revAmt  = x > 0.47 ? Math.min((x - 0.47) / 0.3, 1) * 0.65 : 0;
-  const echoAmt = x > 0.72 ? Math.min((x - 0.72) / 0.28, 1) * 0.55 : 0;
-
-  _dist.wet.rampTo(distAmt, 0.12);
-  _reverb.wet.rampTo(0.1 + revAmt, 0.12);
-  _delay.wet.rampTo(echoAmt, 0.12);
-
-  if      (x < 0.22) currentFX = 'DIST';
-  else if (x < 0.47) currentFX = 'DRY';
-  else if (x < 0.72) currentFX = 'VERB';
-  else                currentFX = 'ECHO';
-
-  // ── BASS (always on when hand visible) ──
-  if (!bassOn) {
-    _bass.triggerAttack(note);
-    bassOn = true;
-  } else {
-    _bass.frequency.rampTo(freq, 0.06);
-  }
-
-  // ── LEAD (index) — octave up ──
-  if (curFolded.index) {
-    const leadNote = noteUp(note, 12);
-    if (!leadOn) {
-      _lead.triggerAttack(leadNote);
-      leadOn = true;
-    } else {
-      _lead.frequency.rampTo(Tone.Frequency(leadNote).toFrequency(), 0.04);
-    }
-  } else if (leadOn) {
-    _lead.triggerRelease();
-    leadOn = false;
-  }
-
-  // ── PAD (middle) — minor chord ──
-  if (curFolded.middle) {
-    if (!padOn || note !== lastPadNote) {
-      if (padOn) _pad.releaseAll();
-      const chord = [note, noteUp(note, 3), noteUp(note, 7)];
-      _pad.triggerAttack(chord);
-      padOn = true;
-      lastPadNote = note;
-    }
-  } else if (padOn) {
-    _pad.releaseAll();
-    padOn = false;
-    lastPadNote = null;
-  }
-
-  // ── STAB (ring) — edge triggered on each fold ──
-  if (curFolded.ring && !prevFolded.ring) {
-    const stabNotes = [note, noteUp(note, 7)];
-    _stab.triggerAttackRelease(stabNotes, '8n');
-  }
-
-  // ── NOISE (pinky) — continuous, filter tracks Y ──
-  if (curFolded.pinky) {
-    _noiseFilter.frequency.rampTo(freq * 3, 0.05);
-    if (!noiseOn) {
-      _noise.triggerAttack();
-      noiseOn = true;
-    }
-  } else if (noiseOn) {
-    _noise.triggerRelease();
-    noiseOn = false;
+// ════════════════════════════════════════════════════════════════════
+//  Particle helpers
+// ════════════════════════════════════════════════════════════════════
+function burst(x, y, h, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const s = 1.2 + Math.random() * 3;
+    particles.push({
+      x, y,
+      vx: Math.cos(a) * s,
+      vy: Math.sin(a) * s - 1,
+      sz: 1.5 + Math.random() * 3,
+      hue: h + (Math.random() - 0.5) * 50,
+      alpha: 1,
+      decay: 0.015 + Math.random() * 0.025,
+    });
   }
 }
 
-function stopAll() {
-  if (!audioReady) return;
-  if (bassOn)  { _bass.triggerRelease();  bassOn  = false; }
-  if (leadOn)  { _lead.triggerRelease();  leadOn  = false; }
-  if (padOn)   { _pad.releaseAll();       padOn   = false; lastPadNote = null; }
-  if (noiseOn) { _noise.triggerRelease(); noiseOn = false; }
-}
-
-// ════════════════════════════════
-//  FINGER DETECTION
-// ════════════════════════════════
-// Landmarks: index tip=8, pip=6; middle tip=12, pip=10; ring tip=16, pip=14; pinky tip=20, pip=18
-// A finger is curled if its tip is *below* (greater y) than its PIP joint
-// (works for hand held upright, fingers pointing up)
-function isCurled(lm, tip, pip) {
-  return lm[tip].y > lm[pip].y;
-}
-
-function processHand(lm) {
-  // Palm center: average of wrist(0) and middle-MCP(9)
-  handX = Math.max(0, Math.min(1, (lm[0].x + lm[9].x) / 2));
-  handY = Math.max(0, Math.min(1, (lm[0].y + lm[9].y) / 2));
-
-  prevFolded = { ...curFolded };
-  curFolded.index  = isCurled(lm, 8,  6);
-  curFolded.middle = isCurled(lm, 12, 10);
-  curFolded.ring   = isCurled(lm, 16, 14);
-  curFolded.pinky  = isCurled(lm, 20, 18);
-
-  updateAudio();
-  updateVoiceUI();
-}
-
-// ════════════════════════════════
-//  CANVAS RENDERING
-// ════════════════════════════════
-const CONNECTIONS = [
-  [0,1],[1,2],[2,3],[3,4],
-  [0,5],[5,6],[6,7],[7,8],
-  [0,9],[9,10],[10,11],[11,12],
-  [0,13],[13,14],[14,15],[15,16],
-  [0,17],[17,18],[18,19],[19,20],
-  [5,9],[9,13],[13,17]
-];
-const TIPS = [4, 8, 12, 16, 20];
-
-// Voice colors for canvas (must match CSS)
-const VOICE_COLORS = { bass:'#ff2244', lead:'#ff00cc', pad:'#00eeff', stab:'#ffe000', noise:'#00ff88' };
-
-function drawGrid(W, H) {
-  // Dark background
-  ctx.fillStyle = '#040407';
-  ctx.fillRect(0, 0, W, H);
-
-  // Horizontal note lines
-  for (let i = 0; i < SCALE.length; i++) {
-    const y = (i / (SCALE.length - 1)) * H;
-    const octave = SCALE[i].endsWith('1') || SCALE[i].endsWith('4');
-    ctx.strokeStyle = octave ? 'rgba(80,0,120,0.5)' : 'rgba(30,0,50,0.5)';
-    ctx.lineWidth   = octave ? 1 : 0.5;
-    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
-
-    // Note label
-    if (octave) {
-      ctx.fillStyle = 'rgba(100,0,160,0.7)';
-      ctx.font = '10px monospace';
-      ctx.textAlign = 'left';
-      ctx.fillText(SCALE[i], 8, y - 4);
-    }
+// ════════════════════════════════════════════════════════════════════
+//  Flower class
+// ════════════════════════════════════════════════════════════════════
+class Flower {
+  constructor(x, y, h) {
+    this.x       = x;
+    this.y       = y;
+    this.hue     = h;
+    this.petals  = 5 + Math.floor(Math.random() * 4);
+    this.rot     = Math.random() * Math.PI * 2;
+    this.rotSpd  = (Math.random() - 0.5) * 0.0018;
+    this.size    = MIN_SIZE;
+    this.state   = 'growing';  // 'growing' | 'blooming' | 'drifting'
+    this.alpha   = 1;
+    this.bloomT  = 0;
+    this.bloomSz = MIN_SIZE;
+    this.vx = 0;
+    this.vy = 0;
   }
 
-  // Vertical FX zone dividers
-  const zones = [0.22, 0.47, 0.72];
-  const zoneLabels = ['DIST', 'DRY', 'VERB', 'ECHO'];
-  ctx.setLineDash([3, 10]);
-  zones.forEach(xn => {
-    ctx.strokeStyle = 'rgba(0,100,120,0.25)';
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(xn * W, 0); ctx.lineTo(xn * W, H); ctx.stroke();
-  });
-  ctx.setLineDash([]);
-
-  if (!handVisible) {
-    // Idle: show "awaiting hand" text
-    ctx.fillStyle = 'rgba(60,0,80,0.6)';
-    ctx.font = '11px monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('— SHOW YOUR HAND —', W / 2, H / 2);
-  }
-}
-
-function drawHand(lm, W, H) {
-  const px = p => ({ x: p.x * W, y: p.y * H });
-
-  // Active note row highlight
-  const ny = handY * H;
-  ctx.fillStyle = 'rgba(255,0,204,0.07)';
-  ctx.fillRect(0, ny - 24, W, 48);
-
-  // Crosshair at palm center
-  const cx = handX * W, cy = handY * H;
-  ctx.strokeStyle = 'rgba(255,0,204,0.3)';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([2, 6]);
-  ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Connections
-  CONNECTIONS.forEach(([a, b]) => {
-    const pa = px(lm[a]), pb = px(lm[b]);
-    ctx.strokeStyle = 'rgba(0,220,255,0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
-  });
-
-  // Landmarks
-  lm.forEach((p, i) => {
-    const pp = px(p);
-    const isTip = TIPS.includes(i);
-    const r = isTip ? 5 : 3;
-
-    ctx.beginPath();
-    ctx.arc(pp.x, pp.y, r, 0, Math.PI * 2);
-    ctx.fillStyle = isTip ? '#ff00cc' : '#00ddff';
-    if (isTip) {
-      ctx.shadowColor = '#ff00cc'; ctx.shadowBlur = 14;
-    }
-    ctx.fill();
-    ctx.shadowBlur = 0;
-  });
-
-  // Palm cursor ring
-  ctx.beginPath();
-  ctx.arc(cx, cy, 14, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255,0,204,0.7)';
-  ctx.lineWidth = 2;
-  ctx.shadowColor = '#ff00cc'; ctx.shadowBlur = 20;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-
-  // Note label at hand
-  ctx.fillStyle = '#ffe000';
-  ctx.font = 'bold 13px monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText(currentNote, cx + 20, cy + 5);
-}
-
-function render(lm) {
-  if (!canvas) return;
-  const W = canvas.width, H = canvas.height;
-  ctx.clearRect(0, 0, W, H);
-  drawGrid(W, H);
-  if (lm) drawHand(lm, W, H);
-  updateHUD();
-}
-
-// ════════════════════════════════
-//  UI UPDATES
-// ════════════════════════════════
-function updateHUD() {
-  const noteEl = document.getElementById('hud-note');
-  const fxEl   = document.getElementById('hud-fx');
-  if (noteEl) noteEl.textContent = currentNote;
-  if (fxEl)   fxEl.textContent = currentFX;
-}
-
-function updateVoiceUI() {
-  const states = {
-    'v-bass':  handVisible,
-    'v-lead':  curFolded.index,
-    'v-pad':   curFolded.middle,
-    'v-stab':  curFolded.ring,
-    'v-noise': curFolded.pinky,
-  };
-  for (const [id, on] of Object.entries(states)) {
-    document.getElementById(id)?.classList.toggle('active', on);
+  get openness() {
+    return Math.min(1, this.size / (MAX_SIZE * 0.85));
   }
 
-  // Flash STAB on edge
-  if (curFolded.ring && !prevFolded.ring) {
-    const el = document.getElementById('v-stab');
-    el?.classList.add('flash');
-    setTimeout(() => el?.classList.remove('flash'), 200);
+  release() {
+    this.state  = 'blooming';
+    this.bloomT = 0;
+    this.bloomSz = this.size;
+    this.vy = -0.4 - Math.random() * 0.5;
+    this.vx = (Math.random() - 0.5) * 0.6;
+    burst(this.x, this.y, this.hue, 28);
   }
-}
 
-function setLoadStatus(msg) {
-  const el = document.getElementById('load-status');
-  if (el) el.textContent = msg;
-}
+  update(dt) {
+    this.rot += this.rotSpd;
 
-// ════════════════════════════════
-//  MEDIAPIPE HANDS + CAMERA
-// ════════════════════════════════
-async function initCamera() {
-  const video = document.getElementById('video');
-
-  const hands = new Hands({
-    locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
-  });
-
-  hands.setOptions({
-    maxNumHands: 1,
-    modelComplexity: 1,
-    minDetectionConfidence: 0.7,
-    minTrackingConfidence: 0.5,
-    selfieMode: true      // mirrors X for natural feel
-  });
-
-  hands.onResults(results => {
-    if (!results.multiHandLandmarks?.length) {
-      if (handVisible) {
-        handVisible = false;
-        stopAll();
-        currentNote = '—';
-        currentFX   = '—';
-        updateVoiceUI();
-        render(null);
-      } else {
-        render(null);
+    if (this.state === 'blooming') {
+      this.bloomT = Math.min(1, this.bloomT + dt / BLOOM_DURATION);
+      const t = 1 - Math.pow(2, -10 * this.bloomT); // ease-out expo
+      this.size = this.bloomSz * (1 + (BLOOM_SCALE - 1) * t);
+      this.x   += this.vx;
+      this.y   += this.vy;
+      if (this.bloomT >= 1) {
+        this.state = 'drifting';
+        burst(this.x, this.y, this.hue, 14);
       }
-      return;
     }
-    handVisible = true;
-    const lm = results.multiHandLandmarks[0];
-    processHand(lm);
-    render(lm);
-  });
 
-  const camera = new Camera(video, {
-    onFrame: async () => { await hands.send({ image: video }); },
-    width: 640, height: 480,
-    facingMode: 'user'
-  });
+    if (this.state === 'drifting') {
+      this.vy  = Math.max(this.vy - 0.022, -1.3);
+      this.vx *= 0.985;
+      this.x  += this.vx;
+      this.y  += this.vy;
+      this.alpha = Math.max(0, this.alpha - dt / DRIFT_DURATION);
+    }
+  }
 
-  setLoadStatus('DÉMARRAGE CAMÉRA...');
-  await camera.start();
-  setLoadStatus('SYSTÈME ACTIF — MONTREZ VOTRE MAIN');
+  draw() {
+    if (this.alpha <= 0.01) return;
+    const { x, y, size: s, hue: h, openness: o, rot, alpha, petals } = this;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.globalAlpha = alpha;
+
+    const oLen = s * (0.4 + 0.52 * o);
+    const oW   = s * (0.03 + 0.37 * o);
+
+    // ── Outer petals ──
+    ctx.shadowColor = `hsl(${h}, 80%, 68%)`;
+    ctx.shadowBlur  = s * 0.55;
+
+    for (let i = 0; i < petals; i++) {
+      ctx.save();
+      ctx.rotate((i / petals) * Math.PI * 2);
+
+      const g = ctx.createLinearGradient(0, 0, 0, oLen);
+      g.addColorStop(0,    `hsla(${h},     88%, 83%, 0.95)`);
+      g.addColorStop(0.55, `hsla(${h+12},  84%, 68%, 0.9)`);
+      g.addColorStop(1,    `hsla(${h+24},  78%, 52%, 0.85)`);
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.bezierCurveTo( oW * 0.9, oLen * 0.25,  oW,       oLen * 0.65, 0, oLen);
+      ctx.bezierCurveTo(-oW,       oLen * 0.65, -oW * 0.9, oLen * 0.25, 0, 0);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // ── Inner petals ──
+    if (o > 0.35) {
+      const iLen = s * 0.5 * o;
+      const iW   = s * 0.17 * o;
+      const iOff = Math.PI / petals;
+
+      ctx.shadowColor = `hsl(${h + 55}, 90%, 80%)`;
+      ctx.shadowBlur  = s * 0.25;
+
+      for (let i = 0; i < petals; i++) {
+        ctx.save();
+        ctx.rotate((i / petals) * Math.PI * 2 + iOff);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo( iW * 0.9, iLen * 0.3,  iW,       iLen * 0.7, 0, iLen);
+        ctx.bezierCurveTo(-iW,       iLen * 0.7, -iW * 0.9, iLen * 0.3, 0, 0);
+        ctx.fillStyle = `hsla(${h + 50}, 92%, 78%, ${0.72 * o})`;
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // ── Center ──
+    const cr = Math.max(3, s * 0.19 * o + 2);
+    ctx.shadowColor = `hsl(${h + 45}, 100%, 90%)`;
+    ctx.shadowBlur  = cr * 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, cr, 0, Math.PI * 2);
+    ctx.fillStyle = `hsl(${h + 45}, 95%, 72%)`;
+    ctx.fill();
+
+    // ── Stamens ──
+    if (o > 0.55) {
+      ctx.shadowBlur  = 4;
+      ctx.shadowColor = `hsl(${h + 65}, 100%, 90%)`;
+      const stR = s * 0.09;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * stR, Math.sin(a) * stR, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = `hsl(${h + 65}, 100%, 86%)`;
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
+  }
 }
 
-// ════════════════════════════════
-//  INIT
-// ════════════════════════════════
+// ════════════════════════════════════════════════════════════════════
+//  Pinch detection
+// ════════════════════════════════════════════════════════════════════
+function pinchDist(lm) {
+  const dx = lm[4].x - lm[8].x;
+  const dy = lm[4].y - lm[8].y;
+  return Math.sqrt(dx * dx + dy * dy);
+}
+
+function pinchCenter(lm) {
+  return toCanvas((lm[4].x + lm[8].x) / 2, (lm[4].y + lm[8].y) / 2);
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  MediaPipe hand results
+// ════════════════════════════════════════════════════════════════════
+function onResults(results) {
+  const detected = results.multiHandLandmarks || [];
+  landmarks = detected;
+
+  const seen = new Set();
+
+  detected.forEach((lm, i) => {
+    if (i >= 2) return;
+    seen.add(i);
+
+    const hs   = handState[i];
+    const dist = pinchDist(lm);
+    const pt   = pinchCenter(lm);
+    const wasP = hs.pinching;
+    const nowP = wasP ? dist < PINCH_RELEASE : dist < PINCH_START;
+
+    hs.present = true;
+
+    if (nowP && !wasP) {
+      hue = (hue + HUE_STEP) % 360;
+      hs.flower = new Flower(pt.x, pt.y, hue);
+
+    } else if (!nowP && wasP && hs.flower) {
+      hs.flower.release();
+      releasedFlowers.push(hs.flower);
+      hs.flower = null;
+
+    } else if (nowP && hs.flower) {
+      hs.flower.x    += (pt.x - hs.flower.x) * 0.35;
+      hs.flower.y    += (pt.y - hs.flower.y) * 0.35;
+      hs.flower.size  = Math.min(hs.flower.size + GROW_RATE / 30, MAX_SIZE);
+    }
+
+    hs.pinching = nowP;
+  });
+
+  // Hands that left frame: cancel in-progress flower
+  for (let i = 0; i < 2; i++) {
+    if (!seen.has(i) && handState[i].present) {
+      handState[i].present  = false;
+      handState[i].pinching = false;
+      handState[i].flower   = null;
+    }
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  Pinch indicator (dots + dashed line between thumb & index)
+// ════════════════════════════════════════════════════════════════════
+function drawIndicators() {
+  landmarks.forEach((lm, i) => {
+    if (i >= 2) return;
+    const dist  = pinchDist(lm);
+    const thumb = toCanvas(lm[4].x, lm[4].y);
+    const index = toCanvas(lm[8].x, lm[8].y);
+    const p     = Math.max(0, 1 - dist / PINCH_START);
+    const h     = hue;
+
+    ctx.save();
+    ctx.globalAlpha = 0.7;
+
+    ctx.setLineDash([3, 6]);
+    ctx.strokeStyle = `hsla(${h}, 80%, 76%, ${0.18 + p * 0.55})`;
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(thumb.x, thumb.y);
+    ctx.lineTo(index.x, index.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    [thumb, index].forEach(pt => {
+      const r = 5 + p * 4;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+      ctx.fillStyle   = p > 0.45 ? `hsla(${h}, 90%, 76%, 0.9)` : 'rgba(255,255,255,0.35)';
+      ctx.shadowColor = `hsl(${h}, 90%, 70%)`;
+      ctx.shadowBlur  = 10 * p;
+      ctx.fill();
+      ctx.shadowBlur  = 0;
+    });
+
+    ctx.restore();
+  });
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  Render loop (rAF)
+// ════════════════════════════════════════════════════════════════════
+function frame(ts) {
+  requestAnimationFrame(frame);
+
+  const dt = Math.min((ts - lastTime) / 1000, 0.05);
+  lastTime = ts;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Released flowers (blooming / drifting)
+  for (let i = releasedFlowers.length - 1; i >= 0; i--) {
+    const f = releasedFlowers[i];
+    f.update(dt);
+    f.draw();
+    if (f.alpha <= 0) releasedFlowers.splice(i, 1);
+  }
+
+  // Growing flowers (attached to hands)
+  for (const hs of handState) {
+    if (hs.flower) {
+      hs.flower.update(dt);
+      hs.flower.draw();
+    }
+  }
+
+  // Particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x    += p.vx;
+    p.y    += p.vy;
+    p.vy   += 0.09;
+    p.vx   *= 0.97;
+    p.alpha -= p.decay;
+    if (p.alpha <= 0) { particles.splice(i, 1); continue; }
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.sz, 0, Math.PI * 2);
+    ctx.fillStyle   = `hsla(${p.hue}, 90%, 78%, ${p.alpha})`;
+    ctx.shadowColor = `hsl(${p.hue}, 80%, 70%)`;
+    ctx.shadowBlur  = 7;
+    ctx.fill();
+    ctx.shadowBlur  = 0;
+  }
+
+  drawIndicators();
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  MediaPipe + Camera init
+// ════════════════════════════════════════════════════════════════════
+let modelReady = false;
+
+async function startCamera() {
+  const mp = new Hands({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${f}`
+  });
+
+  mp.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.75,
+    minTrackingConfidence: 0.60,
+    selfieMode: true,
+  });
+
+  mp.onResults(results => {
+    if (!modelReady) {
+      modelReady = true;
+      const hint = document.getElementById('hint');
+      if (hint) {
+        setTimeout(() => {
+          hint.style.opacity = '0';
+          setTimeout(() => hint.remove(), 1000);
+        }, 4000);
+      }
+    }
+    onResults(results);
+  });
+
+  const cam = new Camera(video, {
+    onFrame: async () => { await mp.send({ image: video }); },
+    width: 640, height: 480,
+    facingMode: 'user',
+  });
+
+  await cam.start();
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  Bootstrap
+// ════════════════════════════════════════════════════════════════════
+function resize() {
+  W = canvas.width  = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+
 async function init() {
   canvas = document.getElementById('canvas');
   ctx    = canvas.getContext('2d');
+  video  = document.getElementById('video');
 
-  function resize() {
-    canvas.width  = window.innerWidth;
-    canvas.height = window.innerHeight;
-    render(null);
-  }
   resize();
   window.addEventListener('resize', resize);
 
   document.getElementById('start-btn').addEventListener('click', async () => {
-    document.getElementById('loading').style.display = 'none';
     document.getElementById('app').classList.remove('hidden');
+    resize();
 
-    canvas.width  = window.innerWidth;
-    canvas.height = window.innerHeight;
-    render(null);
+    const loading = document.getElementById('loading');
+    loading.style.opacity = '0';
+    loading.style.pointerEvents = 'none';
 
-    setLoadStatus('CHARGEMENT AUDIO...');
-    await initAudio();
+    await startCamera();
 
-    setLoadStatus('CHARGEMENT DÉTECTION...');
-    await initCamera();
+    lastTime = performance.now();
+    requestAnimationFrame(frame);
+
+    setTimeout(() => loading.remove(), 700);
   });
 }
 
